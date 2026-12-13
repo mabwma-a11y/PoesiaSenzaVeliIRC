@@ -1,1 +1,65 @@
+name: Build APK da ZIP
 
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Estrai progetto dallo ZIP
+        run: |
+          ZIP_FILE=$(find . -maxdepth 1 -name '*.zip' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2-)
+          if [ -z "$ZIP_FILE" ]; then
+            echo "Errore: nessun file .zip trovato nella root del repository!"
+            exit 1
+          fi
+          echo "Archivio trovato: $ZIP_FILE"
+          rm -rf build_src
+          mkdir -p build_src
+          unzip -q -o "$ZIP_FILE" -d build_src
+
+          SETTINGS_FILE=$(find build_src -name 'settings.gradle.kts' | head -n 1)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "Errore: settings.gradle.kts non trovato dentro lo ZIP!"
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Cartella progetto rilevata: $PROJECT_DIR"
+
+      - name: Configura JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Configura Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Compila Debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle assembleDebug --no-daemon
+
+      - name: Prepara APK finale
+        run: |
+          mkdir -p apk_out
+          APK_PATH=$(find "$PROJECT_DIR/app/build/outputs/apk/debug" -name '*.apk' | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            echo "Errore: APK non trovato dopo la compilazione!"
+            exit 1
+          fi
+          cp "$APK_PATH" apk_out/PoesiaSenzaVeliIRC-v3.apk
+
+      - name: Carica APK negli Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PoesiaSenzaVeliIRC-v3-APK
+          path: apk_out/PoesiaSenzaVeliIRC-v3.apk
